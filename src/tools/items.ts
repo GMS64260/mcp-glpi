@@ -42,14 +42,27 @@ export const LINK_ITEMTYPES = [
  * no trash for them: deleting needs purge and confirm_id.
  */
 export const TIMELINE_ITEMTYPES = ['ITILFollowup', 'TicketTask', 'ChangeTask', 'ProblemTask', 'ITILSolution'] as const;
-const NO_TRASH = new Set<string>(TIMELINE_ITEMTYPES);
 
-export const WRITE_ITEMTYPES = [...ITEMTYPES, ...LINK_ITEMTYPES, ...TIMELINE_ITEMTYPES] as const;
+/**
+ * Local addition (Next'In): GLPI configuration objects — business rules, their
+ * criteria and actions, and user authorizations (profile + entity). GLPI has
+ * no trash for them: deleting needs purge and confirm_id.
+ */
+export const CONFIG_ITEMTYPES = [
+  'RuleMailCollector', 'RuleRight', 'RuleTicket', 'RuleCriteria', 'RuleAction', 'Profile_User',
+] as const;
+const NO_TRASH = new Set<string>([...TIMELINE_ITEMTYPES, ...CONFIG_ITEMTYPES]);
+
+export const WRITE_ITEMTYPES = [...ITEMTYPES, ...LINK_ITEMTYPES, ...TIMELINE_ITEMTYPES, ...CONFIG_ITEMTYPES] as const;
+const GET_ITEMTYPES = [...ITEMTYPES, ...CONFIG_ITEMTYPES] as const;
 export type Itemtype = (typeof WRITE_ITEMTYPES)[number];
 
 const itemtypeSchema = z.enum(ITEMTYPES);
 /** glpi_get_item lists the itemtype as a string: glpi_list_items lists the values. */
-const itemtypeGetSchema = advertisedAs(z.enum(ITEMTYPES), { type: 'string', description: 'As in glpi_list_items' });
+const itemtypeGetSchema = advertisedAs(z.enum(GET_ITEMTYPES), {
+  type: 'string',
+  description: 'As in glpi_list_items; also Rule* and Profile_User',
+});
 /**
  * Write tools validate their enum but list it as a string: the values are
  * already listed by glpi_list_items / glpi_get_item, and an invalid itemtype
@@ -57,7 +70,7 @@ const itemtypeGetSchema = advertisedAs(z.enum(ITEMTYPES), { type: 'string', desc
  */
 const itemtypeWriteSchema = advertisedAs(z.enum(WRITE_ITEMTYPES), {
   type: 'string',
-  description: 'As in glpi_list_items; timeline rows: ITILFollowup, TicketTask, ITILSolution',
+  description: 'As in glpi_list_items; timeline rows: ITILFollowup, TicketTask, ITILSolution; also Rule*, Profile_User',
 });
 
 /** Sub-resources glpi_get_item can embed (GLPI `with_*` query flags). */
@@ -133,6 +146,12 @@ export const CREATE_REQUIRED: Partial<Record<Itemtype, readonly string[]>> = {
   ChangeTask: ['changes_id', 'content'],
   ProblemTask: ['problems_id', 'content'],
   ITILSolution: ['itemtype', 'items_id', 'content'],
+  RuleMailCollector: ['name'],
+  RuleRight: ['name'],
+  RuleTicket: ['name'],
+  RuleCriteria: ['rules_id', 'criteria', 'condition', 'pattern'],
+  RuleAction: ['rules_id', 'action_type', 'field', 'value'],
+  Profile_User: ['users_id', 'profiles_id', 'entities_id'],
 };
 
 /**
