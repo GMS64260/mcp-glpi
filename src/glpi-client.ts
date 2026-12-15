@@ -171,7 +171,10 @@ export interface GlpiKnowbaseItem {
   date: string;
   date_mod: string;
   users_id: number;
-  knowbaseitemcategories_id: number;
+  /** GLPI 10 and 11. GLPI 12 has no KB categories: they became parent articles (`_parents`). */
+  knowbaseitemcategories_id?: number;
+  /** GLPI 12: ids of the parent articles. */
+  _parents?: number[];
 }
 
 export interface GlpiContract {
@@ -510,6 +513,36 @@ export class GlpiClient {
     return this.sessionInfoPromise;
   }
 
+  private glpiVersionPromise?: Promise<string | undefined>;
+
+  /**
+   * Version of GLPI ("12.0.3"), read once per process from getGlpiConfig;
+   * undefined when GLPI does not give one. A failed read is not kept: the
+   * next call retries.
+   */
+  glpiVersion(): Promise<string | undefined> {
+    if (!this.glpiVersionPromise) {
+      const pending = this.http.request<unknown>('getGlpiConfig').then(({ data }) => {
+        const version = (data as { cfg_glpi?: { version?: unknown } } | undefined)?.cfg_glpi?.version;
+        return typeof version === 'string' && /^\d+\.\d+/.test(version) ? version : undefined;
+      });
+      pending.catch(() => {
+        if (this.glpiVersionPromise === pending) this.glpiVersionPromise = undefined;
+      });
+      this.glpiVersionPromise = pending;
+    }
+    return this.glpiVersionPromise;
+  }
+
+  /**
+   * Major version of GLPI (10, 11, 12...); undefined when it cannot be read.
+   * Callers then send what every version accepts, or let GLPI decide.
+   */
+  async glpiMajor(): Promise<number | undefined> {
+    const version = await this.glpiVersion().catch(() => undefined);
+    return version === undefined ? undefined : parseInt(version, 10);
+  }
+
   // ---- session ----
 
   async initSession() {
@@ -808,7 +841,16 @@ export class GlpiClient {
 
   async getItilValidations(itemtype: ItilItemtype, id: number): Promise<unknown[]> {
     if (itemtype === 'Problem') return []; // GLPI has no ProblemValidation
-    return this.getSubItems(`${itemtype}/${id}/${itemtype}Validation`);
+    const path = `${itemtype}/${id}/${itemtype}Validation`;
+    const rows = (await this.getSubItems(path)) as Array<Record<string, unknown>>;
+    // GLPI 11+: expand_dropdowns takes items_id_target for a foreign key of a table that does not
+    // exist and returns "" in its place. The ids are read again, unexpanded, only when that happened.
+    if (rows.some((r) => r?.itemtype_target !== undefined && typeof r.items_id_target !== 'number')) {
+      const raw = (await this.getSubItems(path, { expand_dropdowns: false })) as Array<Record<string, unknown>>;
+      const targets = new Map(raw.map((r) => [r?.id, r?.items_id_target]));
+      for (const r of rows) if (targets.has(r?.id)) r.items_id_target = targets.get(r.id);
+    }
+    return rows;
   }
 
   /** Document links (Document_Item rows) of an ITIL object. */
@@ -1194,11 +1236,17 @@ export class GlpiClient {
   async getKnowbaseItem(id: number, options: GetOptions = {}) {
     return this.getItem<GlpiKnowbaseItem>('KnowbaseItem', id, options);
   }
+  /**
+   * `knowbaseitemcategories_id` is for GLPI 10 and 11. GLPI 12 has no KB
+   * categories: an article goes under parent articles (`_parents`, ids of
+   * KnowbaseItem), and under the root article when none is given.
+   */
   async createKnowbaseItem(item: {
     name: string;
     answer: string;
     is_faq?: number;
     knowbaseitemcategories_id?: number;
+    _parents?: number[];
   }) {
     return this.createItem('KnowbaseItem', item);
   }
@@ -1266,6 +1314,13 @@ export class GlpiClient {
 
   // ---- VALIDATIONS ----
 
+  /**
+   * Ask a user to approve a ticket. GLPI 10 names the approver
+   * `users_id_validate`. GLPI 11 added `itemtype_target` + `items_id_target`
+   * and GLPI 12 takes nothing else (there, `users_id_validate` is the user
+   * who answered). The form is chosen from the GLPI version; both are sent
+   * when it cannot be read, each version keeping the one it knows.
+   */
   async addTicketValidation(
     ticketId: number,
     options: {
@@ -1274,6 +1329,10 @@ export class GlpiClient {
       submission_date?: string;
     }
   ): Promise<{ id: number }> {
+    const major = await this.glpiMajor();
+    const legacy = { users_id_validate: options.users_id_validate };
+    const target = { itemtype_target: 'User', items_id_target: options.users_id_validate };
+    const approver = major === undefined ? { ...legacy, ...target } : major <= 10 ? legacy : target;
     const { data } = await this.http.request<{ id: number } | Array<{ id: number }>>(
       'TicketValidation',
       {
@@ -1281,7 +1340,7 @@ export class GlpiClient {
         json: {
           input: {
             tickets_id: ticketId,
-            users_id_validate: options.users_id_validate,
+            ...approver,
             comment_submission: options.comment_submission ?? '',
             // GLPI sets the status itself (WAITING) and stamps submission_date.
             submission_date: options.submission_date ?? formatGlpiDate(new Date()),
@@ -1305,6 +1364,7 @@ export class GlpiClient {
     itemtype: 'Ticket' | 'Change' = 'Ticket'
   ): Promise<boolean> {
     if (status !== 3 && status !== 4) throw new Error('validation status must be 3 (accepted) or 4 (refused)');
+    const answerer = await this.validationAnswerer(itemtype, validationId);
     await this.http.request(`${itemtype}Validation/${validationId}`, {
       method: 'PUT',
       json: {
@@ -1313,10 +1373,44 @@ export class GlpiClient {
           status,
           comment_validation: comment_validation ?? '',
           validation_date: formatGlpiDate(new Date()),
+          ...(answerer === undefined ? {} : { users_id_validate: answerer }),
         },
       },
     });
     return true;
+  }
+
+  /**
+   * The user to record as the one who answered a validation, or undefined to
+   * record none. Since GLPI 11 the approver is a target (a user or a group)
+   * and `users_id_validate` is the user who answered: GLPI's own form posts
+   * it with the answer, and a validation answered without it reads "granted
+   * by" nobody and is not counted as answered (`users_id_validate > 0`). It
+   * cannot be added afterwards (an answered validation is only editable by
+   * that user). It is sent only when the session user is the target or a
+   * member of the target group: GLPI would store it from any account allowed
+   * to create validations, even one whose answer it ignores. On GLPI 10 the
+   * column is the approver and is never written here.
+   */
+  private async validationAnswerer(itemtype: 'Ticket' | 'Change', validationId: number): Promise<number | undefined> {
+    try {
+      const row = await this.getItem<Record<string, unknown>>(`${itemtype}Validation`, validationId, { expand_dropdowns: false });
+      const target = Number(row.items_id_target);
+      if (row.itemtype_target === 'User') {
+        const { userId } = await this.sessionInfo();
+        return target === userId ? userId : undefined;
+      }
+      if (row.itemtype_target === 'Group') {
+        const full = (await this.getFullSession()) as { session?: Record<string, unknown> } | undefined;
+        const groups = full?.session?.glpigroups;
+        const userId = Number(full?.session?.glpiID);
+        const member = Array.isArray(groups) && groups.some((g) => Number(g) === target);
+        return member && Number.isInteger(userId) && userId > 0 ? userId : undefined;
+      }
+    } catch {
+      // Unreadable validation or session: answer as before, GLPI decides.
+    }
+    return undefined;
   }
 
   // ---- DOCUMENT ATTACHMENT ----

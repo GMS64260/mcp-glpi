@@ -3,7 +3,8 @@
  *
  * Usage:
  *   npm run smoke              # read-only checks
- *   npm run smoke -- --write   # also run the write cycle (test ticket create -> soft delete)
+ *   npm run smoke -- --write   # also run the write cycles: [MCP-SMOKE] tickets, a validation asked
+ *                              # of the connected user (GLPI mails them) and KB articles, all purged
  *
  * Reads GLPI_URL / GLPI_APP_TOKEN / GLPI_USER_TOKEN (or GLPI_USERNAME+GLPI_PASSWORD)
  * from the environment, falling back to a .env file at the repo root.
@@ -89,6 +90,12 @@ async function main() {
     const list = profiles?.myprofiles ?? profiles;
     const n = Array.isArray(list) ? list.length : Object.keys(list ?? {}).length;
     return `${n} profile(s)`;
+  });
+
+  await check('glpiVersion (getGlpiConfig)', async () => {
+    const version = await client.glpiVersion();
+    if (!version) throw new Error('getGlpiConfig gave no cfg_glpi.version');
+    return `GLPI ${version}, major ${await client.glpiMajor()}`;
   });
 
   // ---- search options / field resolution ----
@@ -286,7 +293,15 @@ async function main() {
   }
   await check('glpi_get_session_info', async () => {
     const r = await call('glpi_get_session_info', {});
-    return `me=${r.me?.name ?? '?'}, profile=${r.active_profile?.name ?? '?'}, ${r.entities?.length ?? 0} entities`;
+    return `GLPI ${r.glpi_version ?? '?'}, me=${r.me?.name ?? '?'}, profile=${r.active_profile?.name ?? '?'}, ${r.entities?.length ?? 0} entities`;
+  });
+  await check('glpi_search_knowbase + glpi_get_item KnowbaseItem (category or parents)', async () => {
+    const found = await call('glpi_search_knowbase', { query: 'a', limit: 1 });
+    const row = found.items?.[0];
+    if (!row) return `totalcount=${found.totalcount}, no article to read`;
+    if (JSON.stringify(row).includes('__NULL__')) throw new Error(`"__NULL__" left in a search row: ${JSON.stringify(row)}`);
+    const article = await call('glpi_get_item', { itemtype: 'KnowbaseItem', id: row.id, max_content_chars: 40 });
+    return `row keys=${Object.keys(row).join(',')}; article ${article.id}: category=${article.knowbaseitemcategories_id ?? 'none'}, _parents=${JSON.stringify(article._parents ?? 'none')}`;
   });
   await check('legacy alias glpi_list_computers', async () => {
     const r = await call('glpi_list_computers', { limit: 1 });
@@ -330,7 +345,164 @@ async function main() {
         if (!t.is_deleted) throw new Error(`is_deleted=${t.is_deleted}`);
         return `#${testId} in trash`;
       });
+      await check('purge the test ticket', async () => {
+        await client.deleteTicket(testId!, true);
+      });
     }
+
+    // ---- write tools through MCP: actors, timeline, validation, links, KB ----
+    // Everything created here is purged at the end, whatever failed on the way.
+    console.log('\nWrite cycle (tools, via MCP):');
+    const writeServer = createMcpServer({ client });
+    const [wClientSide, wServerSide] = InMemoryTransport.createLinkedPair();
+    const wmcp = new Client({ name: 'smoke-write', version: '0' });
+    await Promise.all([writeServer.connect(wServerSide), wmcp.connect(wClientSide)]);
+    const wcall = async (name: string, args: Record<string, unknown>) => {
+      const res = await wmcp.callTool({ name, arguments: args });
+      const text = (res.content as Array<{ text: string }>)[0]?.text ?? '';
+      if (res.isError) throw new Error(text.slice(0, 400));
+      return JSON.parse(text);
+    };
+    const refused = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const res = await wmcp.callTool({ name, arguments: args });
+      const text = (res.content as Array<{ text: string }>)[0]?.text ?? '';
+      if (!res.isError) throw new Error(`expected a refusal, got ${text.slice(0, 200)}`);
+      return text;
+    };
+    const stamp = new Date().toISOString();
+    const major = await client.glpiMajor();
+    let me: number | undefined;
+    const tickets: number[] = [];
+    const articles: number[] = [];
+
+    await check('session user (me)', async () => {
+      me = (await client.sessionInfo()).userId;
+      return `user ${me}, GLPI major ${major ?? 'unknown'}`;
+    });
+    for (const label of ['A', 'B']) {
+      await check(`glpi_create_ticket ${label}`, async () => {
+        const r = await wcall('glpi_create_ticket', {
+          name: `[MCP-SMOKE] tools ${label} ${stamp}`,
+          content: 'Automated smoke test from mcp-glpi (write tools). Purged at the end of the run.',
+          urgency: 1,
+        });
+        if (!r.id) throw new Error(`no id: ${JSON.stringify(r).slice(0, 200)}`);
+        tickets.push(r.id);
+        return `#${r.id}`;
+      });
+    }
+    const [a, b] = tickets;
+
+    if (a && me) {
+      await check('glpi_assign_ticket (me, assigned) + actors on glpi_get_ticket', async () => {
+        await wcall('glpi_assign_ticket', { ticket_id: a, user_id: me });
+        const t = await wcall('glpi_get_ticket', { id: a });
+        const assigned = JSON.stringify(t.actors?.assigned ?? t.actors);
+        if (!assigned.includes(String(me))) throw new Error(`me not among the assignees: ${assigned.slice(0, 200)}`);
+        return `actors=${JSON.stringify(t.actors).slice(0, 160)}`;
+      });
+      await check('glpi_add_followup + glpi_add_task', async () => {
+        const f = await wcall('glpi_add_followup', { ticket_id: a, content: 'Smoke-test followup (tool).' });
+        const k = await wcall('glpi_add_task', { ticket_id: a, content: 'Smoke-test task.', actiontime: 60, state: 2 });
+        return `followup ${f.followup_id ?? f.id}, task ${k.task_id ?? k.id}`;
+      });
+
+      let validationId: number | undefined;
+      await check('glpi_add_ticket_validation (approver: me)', async () => {
+        const r = await wcall('glpi_add_ticket_validation', { ticket_id: a, users_id_validate: me, comment_submission: 'Smoke-test approval request.' });
+        validationId = r.validation_id;
+        if (!validationId) throw new Error(`no validation_id: ${JSON.stringify(r).slice(0, 200)}`);
+        return `validation ${validationId}`;
+      });
+      if (validationId) {
+        const validationRow = async () => {
+          const tl = await wcall('glpi_get_ticket_timeline', { id: a, kinds: ['validation'] });
+          const row = (tl.timeline ?? []).find((e: any) => e.id === validationId);
+          if (!row) throw new Error(`validation ${validationId} not in the timeline: ${JSON.stringify(tl).slice(0, 300)}`);
+          return row;
+        };
+        await check('the waiting validation names its approver in the timeline', async () => {
+          const row = await validationRow();
+          if (row.status_label !== 'Waiting') throw new Error(`status_label=${row.status_label}`);
+          const approver = row.itemtype_target !== undefined ? `${row.itemtype_target} ${row.items_id_target}` : `users_id_validate ${row.users_id_validate}`;
+          const named = row.itemtype_target !== undefined ? row.itemtype_target === 'User' && String(row.items_id_target) === String(me) : JSON.stringify(row.users_id_validate ?? '').length > 2;
+          if (!named) throw new Error(`approver not readable: ${JSON.stringify(row).slice(0, 300)}`);
+          return `approver=${approver}, users_id_validate=${JSON.stringify(row.users_id_validate)}`;
+        });
+        await check('glpi_set_validation_status refuses a refusal without comment', async () => {
+          return (await refused('glpi_set_validation_status', { validation_id: validationId, status: 'refused' })).slice(0, 80);
+        });
+        await check('glpi_set_validation_status accepted, read back', async () => {
+          const r = await wcall('glpi_set_validation_status', { validation_id: validationId, status: 'accepted', comment_validation: 'Smoke-test answer.' });
+          if (!r.verified) throw new Error(`not verified: ${JSON.stringify(r)}`);
+          const row = await validationRow();
+          if (row.status_label !== 'Accepted') throw new Error(`timeline says ${row.status_label}`);
+          // GLPI 11+: the answerer is recorded, or GLPI does not count the validation as answered.
+          if (row.itemtype_target !== undefined && !row.users_id_validate) throw new Error(`answerer not recorded: users_id_validate=${JSON.stringify(row.users_id_validate)}`);
+          return `status_label=${row.status_label}, validation_date=${row.validation_date}, users_id_validate=${JSON.stringify(row.users_id_validate)}`;
+        });
+      }
+
+      if (b) {
+        await check('glpi_link_tickets (A duplicate B) + links on glpi_get_ticket', async () => {
+          await wcall('glpi_link_tickets', { ticket_id: a, other_ticket_id: b, relation: 'duplicate' });
+          const t = await wcall('glpi_get_ticket', { id: a });
+          if (!JSON.stringify(t.links ?? '').includes(String(b))) throw new Error(`B not in links: ${JSON.stringify(t.links).slice(0, 200)}`);
+          return `links=${JSON.stringify(t.links).slice(0, 160)}`;
+        });
+      }
+      await check('glpi_add_solution marks the ticket solved', async () => {
+        await wcall('glpi_add_solution', { ticket_id: a, content: 'Smoke-test solution.' });
+        const t = await wcall('glpi_get_ticket', { id: a });
+        if (Number(t.status) !== 5) throw new Error(`status=${t.status} (${t.status_label})`);
+        return `status_label=${t.status_label}`;
+      });
+    }
+
+    // Knowledge base: a category until GLPI 11, parent articles on GLPI 12.
+    await check('glpi_create_knowbase_item', async () => {
+      const r = await wcall('glpi_create_knowbase_item', { name: `[MCP-SMOKE] article ${stamp}`, answer: '<p>Automated smoke test, purged at the end of the run.</p>' });
+      if (!r.id) throw new Error(`no id: ${JSON.stringify(r).slice(0, 200)}`);
+      articles.push(r.id);
+      const article = await wcall('glpi_get_item', { itemtype: 'KnowbaseItem', id: r.id });
+      return `article ${r.id}, _parents=${JSON.stringify(article._parents ?? 'none')}, category=${article.knowbaseitemcategories_id ?? 'none'}`;
+    });
+    if (articles[0] && major !== undefined && major >= 12) {
+      await check('glpi_create_knowbase_item with parent_id (GLPI 12)', async () => {
+        const r = await wcall('glpi_create_knowbase_item', { name: `[MCP-SMOKE] child ${stamp}`, answer: 'Child article.', parent_id: articles[0] });
+        if (!r.id) throw new Error(`no id: ${JSON.stringify(r).slice(0, 200)}`);
+        articles.push(r.id);
+        const article = await wcall('glpi_get_item', { itemtype: 'KnowbaseItem', id: r.id });
+        if (JSON.stringify(article._parents) !== JSON.stringify([articles[0]])) throw new Error(`_parents=${JSON.stringify(article._parents)}, expected [${articles[0]}]`);
+        return `article ${r.id} under ${articles[0]}`;
+      });
+      await check('a category is refused on GLPI 12, with the parameter to use', async () => {
+        return (await refused('glpi_create_knowbase_item', { name: 'x', answer: 'x', knowbaseitemcategories_id: 1 })).slice(0, 90);
+      });
+      await check('glpi_search_knowbase finds the child, with its parent', async () => {
+        const r = await wcall('glpi_search_knowbase', { query: `[MCP-SMOKE] child ${stamp}` });
+        const row = r.items?.[0];
+        if (!row) throw new Error(`not found: ${JSON.stringify(r).slice(0, 200)}`);
+        return `parents=${JSON.stringify(row.parents)}, keys=${Object.keys(row).join(',')}`;
+      });
+    } else if (articles[0] && major !== undefined) {
+      await check(`parent_id is refused on GLPI ${major}, with the parameter to use`, async () => {
+        return (await refused('glpi_create_knowbase_item', { name: 'x', answer: 'x', parent_id: articles[0] })).slice(0, 90);
+      });
+    }
+
+    // ---- cleanup: children first ----
+    for (const id of [...articles].reverse()) {
+      await check(`purge article ${id}`, async () => {
+        await wcall('glpi_delete_item', { itemtype: 'KnowbaseItem', id, purge: true, confirm_id: id });
+      });
+    }
+    for (const id of tickets) {
+      await check(`purge ticket #${id}`, async () => {
+        await wcall('glpi_delete_ticket', { id, purge: true, confirm_id: id });
+      });
+    }
+    await wmcp.close();
   }
 
   // ---- teardown ----

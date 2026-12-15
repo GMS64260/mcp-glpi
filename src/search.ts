@@ -122,7 +122,13 @@ export const FRIENDLY_SEARCH_KEYS: Record<string, Record<number, readonly [strin
   Problem: ITIL_COMMON_KEYS,
   // Option 13 is the parent task, with the uid of the task's own name (1): it came back as "name_13".
   ProjectTask: { 13: ['parent_task', 'name'] },
+  // GLPI 12: option 79, the category until GLPI 11, is the parent article; its uid gave
+  // "knowbaseitem_knowbaseitem_knowbaseitems_id_parent".
+  KnowbaseItem: { 79: ['parents', 'knowbaseitems_id_parent'] },
 };
+
+/** What GLPI's search writes in place of an SQL NULL in some columns (`Search::NULLVALUE`). */
+const GLPI_NULL = '__NULL__';
 
 function friendlyKey(itemtype: string, optionId: number | undefined, field: string | undefined): string | undefined {
   if (optionId === undefined) return undefined;
@@ -197,7 +203,7 @@ export function mapRowKeys<T = Record<string, unknown>>(
   return rows.map((row) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) return row as T;
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(row as Record<string, unknown>)) out[keyMap.get(k) ?? k] = v;
+    for (const [k, v] of Object.entries(row as Record<string, unknown>)) out[keyMap.get(k) ?? k] = v === GLPI_NULL ? null : v;
     return out as T;
   });
 }
@@ -497,6 +503,10 @@ export class GlpiSearch {
       if (options.giveItems) params.append('giveItems', 'true');
       if (options.isDeleted) params.append('is_deleted', '1');
       if (indexed) params.append('withindexes', 'true');
+      // GLPI's KB search drops the articles nobody is a target of ("unpublished") unless asked:
+      // one just created, and on GLPI 12 the former categories, now parent articles, were never
+      // found. GLPI still applies its own visibility, and ignores this without a KB write right.
+      if (itemtype === 'KnowbaseItem') params.append('unpublished', '1');
       return params;
     };
     type Page = { totalcount?: number; count?: number; data?: T[] | Record<string, T> };

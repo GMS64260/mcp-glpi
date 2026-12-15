@@ -132,20 +132,22 @@ const getSessionInfo = defineTool({
     verbose,
   },
   handler: async ({ client }, a) => {
-    const [active, profiles, entities, full] = await Promise.all([
+    const [active, profiles, entities, full, glpiVersion] = await Promise.all([
       client.getActiveProfile(),
       client.getMyProfiles(),
       client.getMyEntities(),
       client.getFullSession().catch(() => undefined),
+      client.glpiVersion().catch(() => undefined),
     ]);
     if (a.verbose) {
-      return text(stripLinks({ active_profile: active, available_profiles: profiles, entities, session: full }));
+      return text(stripLinks({ glpi_version: glpiVersion, active_profile: active, available_profiles: profiles, entities, session: full }));
     }
     const session = ((full as Record<string, unknown> | undefined)?.session ?? {}) as Record<string, unknown>;
     const activeProfile = (active as Record<string, unknown> | undefined)?.active_profile ?? active;
     const profileList = ((profiles as unknown as Record<string, unknown>)?.myprofiles ?? profiles) as unknown[];
     const entityList = ((entities as unknown as Record<string, unknown>)?.myentities ?? entities) as unknown[];
     return text({
+      glpi_version: glpiVersion,
       me: defined({
         id: session.glpiID,
         name: session.glpiname,

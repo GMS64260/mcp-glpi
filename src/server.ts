@@ -18,7 +18,7 @@ import { TICKET_TOOLS } from './tools/tickets.js';
 import { USER_TOOLS } from './tools/users.js';
 
 /** Keep in sync with package.json (a test checks it). */
-export const SERVER_VERSION = '4.3.0';
+export const SERVER_VERSION = '4.4.0';
 
 export type ServerOptions = RegistryOptions;
 export const parseServerOptions = parseRegistryOptions;
