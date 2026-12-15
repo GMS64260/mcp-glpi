@@ -4,9 +4,10 @@
 
 GLPI 12 (issue #24). The legacy REST API is still there, so most of the
 server worked as it was; two writes did not, and writing for real on a
-GLPI 12 showed three more defects, two of them on GLPI 11 as well. No new
-tool: 48 tools, 27,401 characters (ceiling 27,500); 13,399 with
-`GLPI_READ_ONLY=1`.
+GLPI 12 showed three more defects, two of them on GLPI 11 as well. Plus rules and
+user authorizations in the generic item tools (PR #23). No new tool: 48
+tools, 27,537 characters (ceiling raised from 27,500 to 27,750 for the
+itemtypes of PR #23 and `parent_id`); 13,457 with `GLPI_READ_ONLY=1`.
 Checked against a live GLPI 12.0.3, reads and writes (`npm run smoke --
 --write`, 63 checks: tickets, actors, followup, task, validation asked and
 answered, link, solution, KB articles, all purged). GLPI 10 and 11 are
@@ -46,6 +47,14 @@ covered by the tests, written from their sources.
 
 ### Added
 
+- `glpi_get_item`, `glpi_create_item`, `glpi_update_item` and
+  `glpi_delete_item` take the business rules `RuleTicket`,
+  `RuleMailCollector` and `RuleRight`, their `RuleCriteria` and
+  `RuleAction`, and `Profile_User`, the profile of a user on an entity
+  (PR #23, thanks to Ariooon). GLPI has no trash for them: deleting needs
+  `purge` and `confirm_id`. `glpi_search_v2` finds their ids. Writing a
+  `Profile_User` or a `RuleRight` gives rights: `GLPI_READ_ONLY=1` or a
+  GLPI account without those rights keeps an assistant from doing it.
 - `GlpiClient.glpiVersion()` and `glpiMajor()`: the GLPI version, read once
   per process from `getGlpiConfig`. `glpi_get_session_info` returns it as
   `glpi_version`.

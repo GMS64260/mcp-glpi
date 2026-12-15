@@ -326,6 +326,15 @@ visibility targets `KnowbaseItem_Profile`, `Group_KnowbaseItem`,
 (`ITILFollowup`, `TicketTask`, `ChangeTask`, `ProblemTask`, `ITILSolution`,
 see [Correcting the timeline](#tickets-19)).
 
+`glpi_get_item` and the write tools also take GLPI configuration objects:
+the business rules `RuleTicket`, `RuleMailCollector` and `RuleRight`, their
+`RuleCriteria` and `RuleAction`, and `Profile_User` (the profile of a user
+on an entity). `glpi_list_items` does not list them: find their ids with
+`glpi_search_v2`. GLPI has no trash for them, so deleting needs `purge` and
+`confirm_id`. A `Profile_User` or a `RuleRight` gives rights in GLPI: use an
+account that cannot write them, or `GLPI_READ_ONLY=1`, where an assistant
+should not be able to.
+
 | Tool | | Main parameters | What it does |
 |---|---|---|---|
 | `glpi_list_items` | core | `itemtype`, paging, `sort`, `order`, `search_text`, `is_deleted`, `expand_dropdowns`, `fields`, `verbose` | Compact rows of one itemtype; `search_text` = `{column: "substring"}`, `"^x$"` for exact |

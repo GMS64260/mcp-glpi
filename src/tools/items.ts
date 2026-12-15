@@ -44,9 +44,10 @@ export const LINK_ITEMTYPES = [
 export const TIMELINE_ITEMTYPES = ['ITILFollowup', 'TicketTask', 'ChangeTask', 'ProblemTask', 'ITILSolution'] as const;
 
 /**
- * Local addition (Next'In): GLPI configuration objects — business rules, their
- * criteria and actions, and user authorizations (profile + entity). GLPI has
- * no trash for them: deleting needs purge and confirm_id.
+ * GLPI configuration objects (PR #23): business rules, their criteria and
+ * actions, and user authorizations (profile + entity). Not listed by
+ * glpi_list_items: glpi_search_v2 finds their ids. GLPI has no trash for
+ * them: deleting needs purge and confirm_id.
  */
 export const CONFIG_ITEMTYPES = [
   'RuleMailCollector', 'RuleRight', 'RuleTicket', 'RuleCriteria', 'RuleAction', 'Profile_User',
