@@ -9,6 +9,7 @@ import { registerPrompts, skippedPromptsNote } from './prompts.js';
 import { registerResources } from './resources.js';
 import { ALIASES } from './tools/aliases.js';
 import { ITEM_TOOLS } from './tools/items.js';
+import { NOTIFICATION_TOOLS } from './tools/notifications.js';
 import { MERGE_TOOLS } from './tools/merge.js';
 import { ITIL_TOOLS } from './tools/itil.js';
 import { type AliasDef, type RegistryOptions, type ToolDef, parseRegistryOptions, registerAll, selectTools } from './tools/registry.js';
@@ -28,6 +29,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   ...MERGE_TOOLS,
   ...ITIL_TOOLS,
   ...ITEM_TOOLS,
+  ...NOTIFICATION_TOOLS,
   ...USER_TOOLS,
   ...SEARCH_TOOLS,
   ...STATS_TOOLS,

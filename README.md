@@ -855,3 +855,20 @@ MIT, see [LICENSE](./LICENSE).
 - [GLPI](https://glpi-project.org/) and its
   [REST API documentation](https://github.com/glpi-project/glpi/blob/main/apirest.md)
 - [Model Context Protocol](https://modelcontextprotocol.io/)
+
+### Notification templates and backups
+
+With the `admin` toolset, `glpi_get_notification_configuration` returns raw, untruncated
+GLPI templates, translations, notifications, recipients and channel associations,
+including their IDs. Save the JSON externally before making changes. The backup covers
+only objects visible to the active GLPI profile and entity; GLPI must provide pagination
+metadata for nonempty lists. A failed or inconsistent page fails the whole backup.
+
+Use `glpi_create_notification_template` to create a template or translation. To change
+an active notification, call `glpi_set_notification_template` with the association ID,
+exact `mode`, its current `expected_template_id` and the new `template_id`. Only that
+association is updated. Restore it by supplying the new ID as the expected ID and the
+saved original ID as the replacement. Existing templates and translations are not deleted.
+The GLPI API provides no transaction or conditional update: coordinate concurrent admin
+changes and verify the resulting association; the preflight check cannot prevent races.
+Test permissions and behavior on a non-production GLPI instance first.

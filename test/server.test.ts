@@ -37,6 +37,7 @@ const EXPECTED_TOOLS = [
   'glpi_list_changes', 'glpi_get_change', 'glpi_create_change', 'glpi_update_change',
   // items
   'glpi_list_items', 'glpi_get_item', 'glpi_get_item_logs', 'glpi_create_item', 'glpi_update_item', 'glpi_delete_item',
+  'glpi_get_notification_configuration', 'glpi_create_notification_template', 'glpi_set_notification_template',
   // users / session / admin
   'glpi_list_users', 'glpi_get_user', 'glpi_find_user', 'glpi_create_user', 'glpi_add_user_to_group',
   'glpi_get_session_info', 'glpi_set_active_entity', 'glpi_set_active_profile',
@@ -167,10 +168,11 @@ test('catalogue size stays under its ceiling', async () => {
   // 4.4.0: 27,500 -> 27,750 for the rule and Profile_User itemtypes of the generic
   // item tools (PR #23, ~135 chars) and parent_id on glpi_create_knowbase_item
   // (GLPI 12, ~100 chars).
+  // Notification backup, template creation and channel replacement add three admin tools.
   const full = JSON.stringify({ tools: await listNames() }).length;
-  assert.ok(full <= 27_750, `full catalogue: ${full} chars`);
+  assert.ok(full <= 29_500, `full catalogue: ${full} chars`);
   const readOnly = JSON.stringify({ tools: await listNames(parseRegistryOptions({ GLPI_READ_ONLY: '1' })) }).length;
-  assert.ok(readOnly <= 13_500, `GLPI_READ_ONLY=1 catalogue: ${readOnly} chars`);
+  assert.ok(readOnly <= 14_500, `GLPI_READ_ONLY=1 catalogue: ${readOnly} chars`);
   assert.ok(INSTRUCTIONS.length <= 2_500, `instructions: ${INSTRUCTIONS.length} chars`);
 });
 
@@ -278,7 +280,7 @@ test('GLPI_READ_ONLY=1 lists the read-only tools and the session switches; write
     .map((d) => d.name)
     .sort();
   assert.deepEqual(tools.map((t) => t.name).sort(), expected);
-  assert.equal(expected.length, 24);
+  assert.equal(expected.length, 25);
   const sessionSwitches = ['glpi_set_active_entity', 'glpi_set_active_profile'];
   for (const t of tools) {
     if (sessionSwitches.includes(t.name)) {
