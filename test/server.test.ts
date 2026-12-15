@@ -164,8 +164,11 @@ test('catalogue size stays under its ceiling', async () => {
   // and issue #21 (~540 chars): the timeline is paged (start, limit, order),
   // glpi_assign_ticket replaces or removes actors, on changes and problems too
   // (itemtype, mode), and a change validation can be answered (itemtype).
+  // 4.4.0: 27,500 -> 27,750 for the rule and Profile_User itemtypes of the generic
+  // item tools (PR #23, ~135 chars) and parent_id on glpi_create_knowbase_item
+  // (GLPI 12, ~100 chars).
   const full = JSON.stringify({ tools: await listNames() }).length;
-  assert.ok(full <= 27_500, `full catalogue: ${full} chars`);
+  assert.ok(full <= 27_750, `full catalogue: ${full} chars`);
   const readOnly = JSON.stringify({ tools: await listNames(parseRegistryOptions({ GLPI_READ_ONLY: '1' })) }).length;
   assert.ok(readOnly <= 13_500, `GLPI_READ_ONLY=1 catalogue: ${readOnly} chars`);
   assert.ok(INSTRUCTIONS.length <= 2_500, `instructions: ${INSTRUCTIONS.length} chars`);

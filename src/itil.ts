@@ -60,7 +60,7 @@ export const CHANGE_STATUS: Record<number, string> = {
 };
 
 /**
- * `CommonITILValidation` constants (GLPI 10 and 11): NONE=1, WAITING=2,
+ * `CommonITILValidation` constants (GLPI 10, 11 and 12): NONE=1, WAITING=2,
  * ACCEPTED=3, REFUSED=4. Used by a validation's `status` and by the
  * `global_validation` of a ticket or change. Until 4.2.0 this table was
  * shifted by one (1 Waiting, 2 Granted, 3 Refused), so an accepted

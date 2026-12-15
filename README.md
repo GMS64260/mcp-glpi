@@ -15,7 +15,7 @@ Version 4.1.0. See [CHANGELOG.md](./CHANGELOG.md) for the release notes and
 
 ## Install and configure
 
-Requirements: Node.js 20 or later, a GLPI 10 or 11 instance with the REST API
+Requirements: Node.js 20 or later, a GLPI 10, 11 or 12 instance with the REST API
 enabled (**Setup > General > API**), an API client (app token, optional) and a
 user API token (**My settings > Remote access keys**) or a login and password.
 
@@ -200,7 +200,7 @@ deletes carry `destructiveHint: true`. Every tool rejects unknown arguments.
 | `glpi_add_solution` | W | `ticket_id`, `itemtype`, `content`, `solutiontypes_id` | Add a solution; GLPI marks the item solved |
 | `glpi_assign_ticket` | W | `ticket_id`, `itemtype`, `user_id`, `group_id`, `type` (actor role, default 2), `mode` (`add`, `replace`, `remove`) | Add, replace or remove a user and/or group as requester, assignee or observer of a Ticket, Change or Problem |
 | `glpi_link_tickets` | W | `ticket_id`, `other_ticket_id`, `relation` | Link two tickets (see [Link relations](#link-relations)) |
-| `glpi_add_ticket_validation` | W | `ticket_id`, `users_id_validate`, `comment_submission` | Ask a user to approve a ticket |
+| `glpi_add_ticket_validation` | W | `ticket_id`, `users_id_validate` (the approver, a User id), `comment_submission` | Ask a user to approve a ticket. The approver is sent to GLPI in the form its version takes (see [GLPI 10, 11 and 12](#glpi-10-11-and-12)) |
 | `glpi_set_validation_status` | W | `validation_id`, `itemtype` (`Ticket` default, `Change`), `status` (`accepted` / `refused`), `comment_validation` | Accept or refuse a validation; a refusal needs a comment. The answer is read back: if GLPI kept the validation as it was (the account is not the approver), the call fails instead of reporting success |
 | `glpi_upload_document` | W | `content_base64` + `filename`, or `file_path`; `name`, `ticket_id` | Upload a Document (max 20 MB), optionally attached to a ticket |
 | `glpi_attach_document_to_ticket` | W | `ticket_id`, `document_id` | Link an existing Document to a ticket |
@@ -326,6 +326,15 @@ visibility targets `KnowbaseItem_Profile`, `Group_KnowbaseItem`,
 (`ITILFollowup`, `TicketTask`, `ChangeTask`, `ProblemTask`, `ITILSolution`,
 see [Correcting the timeline](#tickets-19)).
 
+`glpi_get_item` and the write tools also take GLPI configuration objects:
+the business rules `RuleTicket`, `RuleMailCollector` and `RuleRight`, their
+`RuleCriteria` and `RuleAction`, and `Profile_User` (the profile of a user
+on an entity). `glpi_list_items` does not list them: find their ids with
+`glpi_search_v2`. GLPI has no trash for them, so deleting needs `purge` and
+`confirm_id`. A `Profile_User` or a `RuleRight` gives rights in GLPI: use an
+account that cannot write them, or `GLPI_READ_ONLY=1`, where an assistant
+should not be able to.
+
 | Tool | | Main parameters | What it does |
 |---|---|---|---|
 | `glpi_list_items` | core | `itemtype`, paging, `sort`, `order`, `search_text`, `is_deleted`, `expand_dropdowns`, `fields`, `verbose` | Compact rows of one itemtype; `search_text` = `{column: "substring"}`, `"^x$"` for exact |
@@ -401,7 +410,7 @@ withdraw it with `glpi_delete_item {itemtype: <link>, id: <link row id>}`.
 | `glpi_find_user` | | `query`, `exact`, `limit` (default 10, max 50) | Match login, last name or first name; exact login first. `exact: true` returns that login or `null` |
 | `glpi_create_user` | W (admin) | `name` (login), `realname`, `firstname`, `email`, `phone`, `profiles_id`, `entities_id` | Create an account, without password; `email` becomes a GLPI user e-mail (`_useremails`) |
 | `glpi_add_user_to_group` | W (admin) | `user_id`, `group_id`, `is_manager` | Group membership |
-| `glpi_get_session_info` | core | `verbose` | `me` (connected user id and names), active profile and entity, available profiles and entities |
+| `glpi_get_session_info` | core | `verbose` | `glpi_version`, `me` (connected user id and names), active profile and entity, available profiles and entities |
 | `glpi_set_active_entity` | session | `entity_id` (id or `"all"`), `is_recursive` | Switch the active entity of the shared session |
 | `glpi_set_active_profile` | session | `profile_id` | Switch the active profile of the shared session |
 
@@ -412,8 +421,8 @@ withdraw it with `glpi_delete_item {itemtype: <link>, id: <link row id>}`.
 | `glpi_search_v2` | core | `itemtype`, `criteria`, `forcedisplay`, paging, `sort`, `order`, `fetch_all`, `max_rows`, `expand_dropdowns`, `is_deleted` | Search any itemtype; rows with readable keys |
 | `glpi_count` | core | `itemtype`, `criteria` | `{itemtype, totalcount}` without rows |
 | `glpi_list_search_options` | core | `itemtype`, `query` | Searchable fields (id, uid, column, datatype, searchtypes) |
-| `glpi_search_knowbase` | | `query`, `start`, `limit` | KB articles whose title contains `query` |
-| `glpi_create_knowbase_item` | W | `name`, `answer`, `is_faq`, `knowbaseitemcategories_id` | Create a KB article |
+| `glpi_search_knowbase` | | `query`, `start`, `limit` | KB articles whose title contains `query`, unpublished ones included when the account may see them |
+| `glpi_create_knowbase_item` | W | `name`, `answer`, `is_faq`, `knowbaseitemcategories_id` (GLPI 10 and 11), `parent_id` (GLPI 12) | Create a KB article, in a category or, on GLPI 12, under a parent article |
 | `glpi_tickets_stats_by` | | `dimension` (`status`, `category`, `technician`, `entity`, `month`, `delays`), `date_from`, `date_to`, `entity_id` | Ticket counts per dimension and `total`; `month` covers the last 6 months by default, 36 at most; `delays`: see below |
 | `glpi_get_asset_stats` | | none | Counts of computers, monitors, printers, network equipment, phones, software |
 
@@ -634,6 +643,36 @@ GLPI computes the priority from urgency and impact when it is not given.
 The v3 form `parent_id` + `child_id` (+ numeric `link_type`) is still
 accepted; there, 3 and 4 both mean "`parent_id` is the parent of `child_id`".
 
+### GLPI 10, 11 and 12
+
+The server reads the GLPI version once (`getGlpiConfig`; `glpi_version` in
+`glpi_get_session_info`) and adapts what differs:
+
+| | GLPI 10 | GLPI 11 | GLPI 12 |
+|---|---|---|---|
+| Approver of a validation | `users_id_validate` | `itemtype_target` + `items_id_target` (`users_id_validate` still taken) | `itemtype_target` + `items_id_target` only |
+| `users_id_validate` of a validation read back | the approver | the user who answered, 0 until then | same as GLPI 11 |
+| Place of a KB article | `knowbaseitemcategories_id` | `knowbaseitemcategories_id` | parent articles: `_parents` on the article, `parent_id` in `glpi_create_knowbase_item` |
+| KB search column, option 79 | category (`knowbaseitemcategory_completename`) | same | parent article ids (`parents`) |
+
+- `glpi_add_ticket_validation` keeps its `users_id_validate` parameter (a
+  User id) on every version and sends it in the form GLPI takes; when the
+  version cannot be read, both forms are sent. A validation in the timeline
+  shows `itemtype_target` and `items_id_target` when GLPI has them: on
+  GLPI 11 and 12 the target can be a group. `glpi_set_validation_status`
+  records the session user as the one who answered when it is the target or
+  a member of the target group, as GLPI's own form does.
+- GLPI 12 has no KB categories: on upgrade they became articles, and every
+  article has at least one parent (the root article when none is given).
+  `glpi_create_knowbase_item` refuses `knowbaseitemcategories_id` there and
+  `parent_id` on older versions, saying which one to use.
+- KB searches include the articles nobody is a target of ("unpublished" in
+  GLPI, hidden from its own search): GLPI still filters what the account may
+  see. On GLPI 12 that is how the former categories are found.
+- GLPI 12 needs PHP 8.3 and rejects inventory agents until an authentication
+  method is chosen in the inventory configuration; neither concerns this
+  server, both surprise on upgrade.
+
 ## Upgrading from 3.x
 
 The configuration is unchanged: same variables, same `npx mcp-glpi`. What
@@ -777,8 +816,10 @@ with `npm publish`). `prepublishOnly` runs build, lint and tests. The tarball ho
 
 `npm run smoke` runs read-only checks against a real GLPI, reading
 `GLPI_URL` and the credentials from the environment or a `.env` file at the
-repository root (never commit it). `npm run smoke -- --write` adds a write
-cycle: it creates a test ticket and moves it to the trash.
+repository root (never commit it). `npm run smoke -- --write` adds the
+write cycles: `[MCP-SMOKE]` tickets (actors, followup, task, a validation
+asked of the connected user, who gets GLPI's mail, then answered, a link, a
+solution) and KB articles, all purged at the end.
 
 ### Library use
 

@@ -1,5 +1,76 @@
 # Changelog
 
+## 4.4.0 — 2026-12-15
+
+GLPI 12 (issue #24). The legacy REST API is still there, so most of the
+server worked as it was; two writes did not, and writing for real on a
+GLPI 12 showed three more defects, two of them on GLPI 11 as well. Plus rules and
+user authorizations in the generic item tools (PR #23). No new tool: 48
+tools, 27,537 characters (ceiling raised from 27,500 to 27,750 for the
+itemtypes of PR #23 and `parent_id`); 13,457 with `GLPI_READ_ONLY=1`.
+Checked against a live GLPI 12.0.3, reads and writes (`npm run smoke --
+--write`, 63 checks: tickets, actors, followup, task, validation asked and
+answered, link, solution, KB articles, all purged). GLPI 10 and 11 are
+covered by the tests, written from their sources.
+
+### Fixed
+
+- **`glpi_add_ticket_validation` failed on GLPI 12.** GLPI 12 no longer
+  takes `users_id_validate` to name the approver: it wants `itemtype_target`
+  + `items_id_target`, which GLPI 11 introduced and GLPI 10 does not know.
+  The tool keeps its `users_id_validate` parameter and sends the form the
+  GLPI version takes (both when the version cannot be read).
+- **`glpi_create_knowbase_item` with a category did nothing on GLPI 12**,
+  where KB categories became parent articles. New optional `parent_id`
+  (sent as `_parents`); `knowbaseitemcategories_id` is refused on GLPI 12
+  and `parent_id` on GLPI 10 and 11, each error naming the right parameter.
+- **An answered validation did not say who answered (GLPI 11 and 12).**
+  There `users_id_validate` is the user who answered; GLPI's form posts it
+  with the answer and it cannot be added later. Without it GLPI shows
+  "granted by" nobody and does not count the validation as answered.
+  `glpi_set_validation_status` now reads the validation first and sends the
+  session user when it is the target, or a member of the target group; for
+  anybody else (a substitute included) the answer goes as before.
+- **The approver of a validation read back empty in the timeline (GLPI 11
+  and 12).** With `expand_dropdowns` GLPI returns `""` for `items_id_target`;
+  the ids are read again, unexpanded, when that happens.
+- **KB searches missed the articles without target**: one just created with
+  `glpi_create_knowbase_item`, and on GLPI 12 the former categories, now
+  parent articles, so there was no way to find a `parent_id`. GLPI's search
+  hides "unpublished" articles unless asked; `glpi_search_knowbase`,
+  `glpi_search_v2` and `glpi_count` on `KnowbaseItem` now ask for them.
+  GLPI still applies its visibility rules, and ignores the request for an
+  account without a KB write right. On GLPI 10 and 11 too, a KB search can
+  therefore return more rows than before.
+- Search rows no longer carry GLPI's `"__NULL__"` (its marker for an SQL
+  NULL in some columns, seen in the default KB columns of GLPI 12): `null`.
+
+### Added
+
+- `glpi_get_item`, `glpi_create_item`, `glpi_update_item` and
+  `glpi_delete_item` take the business rules `RuleTicket`,
+  `RuleMailCollector` and `RuleRight`, their `RuleCriteria` and
+  `RuleAction`, and `Profile_User`, the profile of a user on an entity
+  (PR #23, thanks to Ariooon). GLPI has no trash for them: deleting needs
+  `purge` and `confirm_id`. `glpi_search_v2` finds their ids. Writing a
+  `Profile_User` or a `RuleRight` gives rights: `GLPI_READ_ONLY=1` or a
+  GLPI account without those rights keeps an assistant from doing it.
+- `GlpiClient.glpiVersion()` and `glpiMajor()`: the GLPI version, read once
+  per process from `getGlpiConfig`. `glpi_get_session_info` returns it as
+  `glpi_version`.
+- A validation in `glpi_get_ticket_timeline` (and `glpi://ticket/{id}`)
+  shows `itemtype_target` and `items_id_target`: on GLPI 11 and 12
+  `users_id_validate` is the user who answered, 0 while it waits, and did
+  not say who was asked.
+- KB search rows on GLPI 12: the parent article column is `parents`
+  (it was `knowbaseitem_knowbaseitem_knowbaseitems_id_parent`). The GLPI 10
+  and 11 category key is unchanged.
+- README: [GLPI 10, 11 and 12](README.md#glpi-10-11-and-12).
+- `npm run smoke`: the GLPI version and a KB search are checked.
+  `npm run smoke -- --write` now also goes through the write tools (see
+  above), purges everything it creates, and asks one validation of the
+  connected user, who gets GLPI's mail for it.
+
 ## 4.3.0 — 2026-11-26
 
 Issue #21: what a management review needs to read and write around tickets,

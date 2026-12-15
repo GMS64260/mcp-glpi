@@ -59,8 +59,10 @@ const TIMELINE_FIELDS: Record<TimelineKind, readonly string[]> = {
   task: ['id', 'users_id', 'users_id_tech', 'groups_id_tech', 'state', 'actiontime', 'begin', 'end', 'is_private', 'content'],
   solution: ['id', 'users_id', 'status', 'solutiontypes_id', 'content'],
   validation: [
-    'id', 'users_id', 'users_id_validate', 'status', 'status_label', 'submission_date', 'validation_date',
-    'comment_submission', 'comment_validation',
+    // Approver: users_id_validate on GLPI 10; itemtype_target + items_id_target since GLPI 11,
+    // where users_id_validate is the user who answered (0 until then).
+    'id', 'users_id', 'users_id_validate', 'itemtype_target', 'items_id_target', 'status', 'status_label',
+    'submission_date', 'validation_date', 'comment_submission', 'comment_validation',
   ],
   document: ['id', 'documents_id', 'users_id'],
 };

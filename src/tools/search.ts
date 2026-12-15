@@ -4,10 +4,11 @@
  */
 
 import { z } from 'zod';
+import { ArgumentError } from '../errors.js';
 import { pageLimit, text } from '../output.js';
 import { type CriteriaArg, resolveCriteria } from '../tool-helpers.js';
 import { advertisedAs, defineTool, type ToolDef } from './registry.js';
-import { expandDropdowns, isDeleted, optBool, optStr, pageShape, searchPageShape, textShape } from './common.js';
+import { expandDropdowns, id, isDeleted, optBool, optStr, pageShape, searchPageShape, textShape } from './common.js';
 import { resolveSearchSort, searchEnvelope } from './search-rows.js';
 
 const SEARCHTYPES = [
@@ -144,19 +145,32 @@ const createKnowbaseItem = defineTool({
   name: 'glpi_create_knowbase_item',
   title: 'Create KB article',
   toolset: 'kb',
-  description: 'Create a knowledge base article and return its id.',
+  description: 'Create a knowledge base article and return its id. GLPI 12: parent_id (an article) replaces the category.',
   inputSchema: {
     name: z.string().min(1).describe('Title'),
     answer: z.string().min(1).describe('Body, text or HTML'),
     is_faq: optBool(),
     knowbaseitemcategories_id: z.number().int().min(0).optional(),
+    parent_id: id().optional(),
   },
   handler: async ({ client }, a) => {
+    // GLPI 12 turned KB categories into parent articles: each version has its own field.
+    const major = await client.glpiMajor();
+    const category = a.knowbaseitemcategories_id || undefined;
+    if (major !== undefined && major >= 12 && category !== undefined) {
+      throw new ArgumentError(
+        `GLPI ${major} has no knowledge base categories: give parent_id, the id of the parent article (glpi_search_knowbase), or neither`
+      );
+    }
+    if (major !== undefined && major < 12 && a.parent_id !== undefined) {
+      throw new ArgumentError(`parent_id needs GLPI 12 (this is GLPI ${major}): use knowbaseitemcategories_id`);
+    }
     const result = await client.createKnowbaseItem({
       name: a.name,
       answer: a.answer,
       is_faq: a.is_faq ? 1 : 0,
-      knowbaseitemcategories_id: a.knowbaseitemcategories_id,
+      knowbaseitemcategories_id: category,
+      _parents: a.parent_id === undefined ? undefined : [a.parent_id],
     });
     return text({ success: true, ...result });
   },
